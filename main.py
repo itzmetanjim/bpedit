@@ -86,7 +86,7 @@ if [[ -n $last_cmd_end ]]; then
         DURATION_FORMATTED=$(format_seconds $DURATION)
     fi
 fi
-IFS=' ' read -r tHOURS tMINUTES tSECONDS tDAY tMONTH tYEAR2 tYEAR4 tMONTHNAME tWEEKDAY tWEEKDAYFULL <<< "$(date +"%H %M %S %d %m %y %B %a %A")"
+IFS=' ' read -r tHOURS tMINUTES tSECONDS tDAY tMONTH tYEAR2 tYEAR4 tMONTHNAME tWEEKDAY tWEEKDAYFULL <<< "$(date +"%H %M %S %d %m %y %Y %B %a %A")"
 }
 prompt_command(){
     pcprefix
@@ -131,15 +131,15 @@ class DynamicElement():
         # o=+self.text.replace("\\","\\\\").replace("\"","\\\"").replace('`','\\`').replace("!","\\!")+ # leave $ alone
         # return "\""" + self.color + o + 
         return dquote(self.color+self.text+RESET_ALL) if not invert else dquote(self.color+"\\[\x1b[4;7m\\]"+self.text+RESET_ALL)
-class FullLine():
-    def __init__(self,text:str="You can edit this(dynamic)",fg=None,bg=None,bold=None,italic=None,underline=None)->None:
-        self.text=text
-        self.color=color(fg,bg,bold,italic,underline)
-    def render(self,invert=False):
-        textlen=len(self.text)
-        c=DynamicElement(f"$(printf '%.0s─' $(seq 1 $((XSIZE - {textlen+3})))){self.color}{self.text}\n",fg=(40,40,40))
-        #the line is always gray, but the text is styled. THIS IS INTENDED
-        return c.render(invert=invert)
+# class FullLine():
+#     def __init__(self,text:str="You can edit this(dynamic)",fg=None,bg=None,bold=None,italic=None,underline=None)->None:
+#         self.text=text
+#         self.color=color(fg,bg,bold,italic,underline)
+#     def render(self,invert=False):
+#         textlen=len(self.text)
+#         c=DynamicElement(f"$(printf '%.0s─' $(seq 1 $((XSIZE - {textlen+3})))){self.color}{self.text}\n",fg=(40,40,40))
+#         #the line is always gray, but the text is styled. THIS IS INTENDED
+#         return c.render(invert=invert)
 #a few special cases
 Newline=lambda *args,**kwargs:StaticElement("\n",*args,**kwargs)
 Space=lambda *args,**kwargs:StaticElement(" ",*args,**kwargs)
@@ -153,6 +153,7 @@ Username=lambda *args,**kwargs:StaticElement("\\u",*args,**kwargs)
 Hostname=lambda *args,**kwargs:StaticElement("\\h",*args,**kwargs)
 Cwd=lambda *args,**kwargs:StaticElement("\\w",*args,**kwargs)
 Dollar=lambda *args,**kwargs:StaticElement("$",*args,**kwargs)
+FullLine=lambda *args,**kwargs:DynamicElement("$(printf \"%${XSIZE}s\" | sed \"s/ /\\xe2\\x94\\x80/g\")\n",*args,**kwargs) #i give up this is just a line with no text at the end
 elementslist={
     "Username":Username,
     "Hostname":Hostname,
@@ -165,10 +166,10 @@ elementslist={
     "Time":Time,
     "Date":Date,
     "Newline":Newline,
+    "Full Width Line (make sure this is placed at the very start or after a newline)":FullLine,
     "Space":Space,
     "$":Dollar,
     "Custom Dynamic Element":DynamicElement,
-    "Full Line":FullLine
 }
 
 current=[ #default prompt: username@hostname:cwd$
@@ -212,6 +213,7 @@ def display(elements,idx):
     shell=True, 
     capture_output=True, 
     text=True,
+    encoding='utf-8',
     executable='/bin/bash' 
     )
     output=result.stdout.strip()
@@ -224,18 +226,19 @@ white="\x1b[37m"
 bold="\x1b[1m"
 reset_nobash="\x1b[0m"
 while True:
-    top=f"""Preview:
-
-{display(current,currentidx)}\x1b[0m
+    top=f"""{display(current,currentidx)}\x1b[0m
 """
     bottom=f"""
 {bold}{green}Selected element type: {white}"""+str(rdict[current[currentidx][0]])+f"""
 {bold}{green}h/l/◀/▶{white} navigate        {green}^S{white} save and exit   {green}^C{white} exit without saving
 {green}i/a{white} insert/append elem   {green}d{white} delete element   {green}Enter{white} edit element
-{green}1/2{white} move element{reset_nobash}
-"""
+{green}1/2{white} move element
+
+{green}Dynamic variables:{white} tHOURS tMINUTES tSECONDS tDAY tMONTH tYEAR2 tYEAR4 tMONTHNAME tWEEKDAY tWEEKDAYFULL
+SMARTEXIT EXITCODE DURATION DURATION_TEXT DURATION_FORMATTED
+(use with $ in dynamic texts, such as $tHOURS:$tMINUTES:$tSECONDS){reset_nobash}"""
     tsize=shutil.get_terminal_size(fallback=(80,24))
-    newlines=tsize.lines-len(top.splitlines())-len(bottom.splitlines())
+    newlines=tsize.lines-len(top.splitlines())-len(bottom.splitlines())-1
     print(top+(("\n"+tsize.columns*" ")*newlines)+bottom)
     c=ich()
     elemkeys=list(elementslist.keys())+['<type any text or type an element name>']
@@ -264,7 +267,7 @@ while True:
         print("Exiting without saving.")
         exit(130)
     elif c=="i":
-        result = subprocess.run(f"echo {shlex.quote('\n'.join(elemkeys))} | fzf --no-sort",shell=True,capture_output=True,text=True)
+        result = subprocess.run(f"echo {shlex.quote('\n'.join(elemkeys))} | fzf --no-sort",shell=True,capture_output=True,text=True,executable='/bin/bash',encoding='utf-8')
         cls()
         choice=result.stdout.strip()
         if choice in elementslist:
@@ -278,7 +281,7 @@ while True:
             currentidx+=1
         cls()
     elif c=="a":
-        result = subprocess.run(f"echo {shlex.quote('\n'.join(elemkeys))} | fzf --no-sort --bind 'enter:accept-or-print-query'",shell=True,capture_output=True,text=True)
+        result = subprocess.run(f"echo {shlex.quote('\n'.join(elemkeys))} | fzf --no-sort --bind 'enter:accept-or-print-query'",shell=True,capture_output=True,text=True,executable='/bin/bash',encoding='utf-8')
         cls()
         choice=result.stdout.strip()
         if choice in elementslist:
@@ -295,7 +298,7 @@ while True:
         cls()
     elif c=="\r": # enter
         dkeys="\n".join(["text","fg","bg","bold","italic","underline"] if current[currentidx][0] in [StaticElement,DynamicElement] else ["fg","bg","bold","italic","underline"])
-        result = subprocess.run(f"echo {shlex.quote(dkeys)} | fzf --no-sort",shell=True,capture_output=True,text=True)
+        result = subprocess.run(f"echo {shlex.quote(dkeys)} | fzf --no-sort",shell=True,capture_output=True,text=True,executable='/bin/bash',encoding='utf-8')
         cls()
         choice=result.stdout.strip()
         if choice in ["text","fg","bg"]:
