@@ -82,6 +82,16 @@ right_align() {
     local len=${#text}
     printf "\\[\\e[s\\]\\[\\e[%sC\\]\\[\\e[%sD\\]%s\\[\\e[u\\]" "$width" "$len" "$text"
 }
+if_exit_code() {
+    if [[ $EXITCODE -ne 0 ]]; then
+        echo -n "$1"
+    fi
+}
+if_time_taken() {
+    if [[ -n "$DURATION_TEXT" ]]; then
+        echo -n "$1"
+    fi
+}
 
 function timer_start {
     echo "This function should not be called"
@@ -200,7 +210,9 @@ FullLine=lambda *args,**kwargs:DynamicElement("$(printf \"%${XSIZE}s\" | sed \"s
 NewlineLessFullLine=lambda *args,**kwargs:DynamicElement("$(printf \"%${XSIZE}s\" | sed \"s/ /\\xe2\\x94\\x80/g\")",*args,**kwargs)
 RightAlignedStaticText=lambda text="Static text",*args,**kwargs:DynamicElement("$(right_align "+shlex.quote(text)+")",*args,**kwargs)
 RightAlignedDynamicText=lambda text="Dynamic text",*args,**kwargs:DynamicElement("$(right_align "+dquote(text)+")",*args,**kwargs)
-
+RightChevronArrow=lambda *args,**kwargs:StaticElement("❭",*args,**kwargs)
+TextIfError=lambda text="Text if error",*args,**kwargs:DynamicElement("$(if_exit_code "+shlex.quote(text)+")",*args,**kwargs)
+TextIfTime=lambda text="Text if time taken",*args,**kwargs:DynamicElement("$(if_time_taken "+shlex.quote(text)+")",*args,**kwargs)
 elementslist={
     "Username":Username,
     "Hostname":Hostname,
@@ -220,8 +232,11 @@ elementslist={
     "Space":Space,
     "$":Dollar,
     "Custom Dynamic Element":DynamicElement,
+    "Right Chevron Arrow":RightChevronArrow,
+    "Text if Error":TextIfError,
+    "Text if Time Taken":TextIfTime
 }
-
+TextAcceptingElems=[StaticElement,DynamicElement,RightAlignedStaticText,RightAlignedDynamicText,TextIfError,TextIfTime] 
 current=[ #default prompt: username@hostname:cwd$
     [Username,{"fg":["68","255","68"],"bold":True,"italic":False,"underline":False}],
     [StaticElement,{"text":"@", "fg":["0","255","0"],"bold":True,"italic":False,"underline":False}],
@@ -355,12 +370,15 @@ tWEEKDAY tWEEKDAYFULL SMARTEXIT EXITCODE DURATION_TEXT DURATION_FORMATTED DURATI
             currentidx=currentidx%len(current)
         cls()
     elif c=="\r": # enter
-        dkeys="\n".join(["text","fg","bg","bold","italic","underline"] if current[currentidx][0] in [StaticElement,DynamicElement,RightAlignedStaticText,RightAlignedDynamicText] else ["fg","bg","bold","italic","underline"])
+        dkeys="\n".join(["text","fg","bg","bold","italic","underline"] if current[currentidx][0] in TextAcceptingElems else ["fg","bg","bold","italic","underline"])
         result = subprocess.run(f"echo {shlex.quote(dkeys)} | fzf --no-sort",shell=True,capture_output=True,text=True,executable='/bin/bash',encoding='utf-8')
         cls()
         choice=result.stdout.strip()
         if choice in ["text","fg","bg"]:
-            value=input("Enter new value (text/hex code/r,g,b):")
+            try:
+                value=input(f"Enter new value for {choice} (text/hex code/r,g,b):")
+            except KeyboardInterrupt:
+                continue
             if choice=="text":
                 current[currentidx][1]["text"]=value
             elif choice in ["fg","bg"]:
